@@ -1,0 +1,40 @@
+:root {
+  --app-bg: #f2f5f4;
+  --surface: #ffffff;
+  --text: #18201c;
+  --muted: #6f7d77;
+  --line: #dfe5e2;
+  --line-strong: #c8d2ce;
+  --focus: #2b7a77;
+  font-family:
+    'Noto Sans JP',
+    'Yu Gothic',
+    'Hiragino Kaku Gothic ProN',
+    system-ui,
+    sans-serif;
+  color: var(--text);
+  background: var(--app-bg);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100svh;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+#root {
+  min-height: 100svh;
+}
