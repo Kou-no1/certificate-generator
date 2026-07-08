@@ -1,9 +1,32 @@
-import { useEffect, useRef } from 'react'
-import type { PageSettings } from '../../models/template'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { CertificateLayer, ImageLayer, PageSettings, TextLayer } from '../../models/template'
+
+type DragMode = 'move' | 'resize'
 
 interface CertificateCanvasProps {
+  layers: CertificateLayer[]
   page: PageSettings
+  previewName: string
   previewScale: number
+  selectedLayerId: string | null
+  onChangeLayer: (id: string, patch: Partial<CertificateLayer>) => void
+  onSelectLayer: (id: string | null) => void
+}
+
+interface LoadedImage {
+  id: string
+  image: HTMLImageElement
+}
+
+interface DragState {
+  id: string
+  mode: DragMode
+  startX: number
+  startY: number
+  layerX: number
+  layerY: number
+  layerWidth: number
+  layerHeight: number
 }
 
 function drawRoundedRect(
@@ -27,124 +50,296 @@ function drawRoundedRect(
   context.closePath()
 }
 
-function drawGuide(canvas: HTMLCanvasElement, page: PageSettings) {
-  const context = canvas.getContext('2d')
+function renderText(layer: TextLayer, previewName: string) {
+  const base = layer.bind === 'name' ? (layer.template ?? layer.text) : layer.text
+  return base.replaceAll('{{name}}', previewName || '氏名')
+}
 
-  if (!context) {
+function drawTextLayer(
+  context: CanvasRenderingContext2D,
+  layer: TextLayer,
+  previewName: string,
+  selected: boolean,
+) {
+  context.save()
+  context.translate(layer.x + layer.width / 2, layer.y + layer.height / 2)
+  context.rotate((layer.rotation * Math.PI) / 180)
+
+  if (selected) {
+    context.strokeStyle = '#1f7a76'
+    context.lineWidth = 0.8
+    context.setLineDash([2, 1.5])
+    context.strokeRect(-layer.width / 2, -layer.height / 2, layer.width, layer.height)
+    context.setLineDash([])
+  }
+
+  const lines = renderText(layer, previewName).split('\n')
+  let fontSize = layer.fontSize
+  const maxWidth = layer.width - 4
+
+  if (layer.bind === 'name') {
+    while (fontSize > 8) {
+      context.font = `700 ${fontSize}px "${layer.font}", "Yu Mincho", serif`
+      const widest = Math.max(...lines.map((line) => context.measureText(line).width))
+      if (widest <= maxWidth) {
+        break
+      }
+      fontSize -= 1
+    }
+  }
+
+  context.fillStyle = '#2b2620'
+  context.font = `${layer.bind === 'name' ? 700 : 500} ${fontSize}px "${layer.font}", "Yu Mincho", serif`
+  context.textBaseline = 'middle'
+  context.textAlign = layer.align
+
+  const alignX =
+    layer.align === 'left' ? -layer.width / 2 + 2 : layer.align === 'right' ? layer.width / 2 - 2 : 0
+  const lineHeight = fontSize * 1.45
+  const startY = -(lineHeight * (lines.length - 1)) / 2
+
+  lines.forEach((line, index) => {
+    context.fillText(line, alignX, startY + index * lineHeight, maxWidth)
+  })
+
+  context.restore()
+}
+
+function drawImageLayer(
+  context: CanvasRenderingContext2D,
+  layer: ImageLayer,
+  loadedImage: HTMLImageElement | undefined,
+  selected: boolean,
+) {
+  if (!loadedImage) {
     return
   }
 
-  const width = page.pixelWidth
-  const height = page.pixelHeight
+  const sx = (layer.crop.x / 100) * loadedImage.naturalWidth
+  const sy = (layer.crop.y / 100) * loadedImage.naturalHeight
+  const sw = (layer.crop.width / 100) * loadedImage.naturalWidth
+  const sh = (layer.crop.height / 100) * loadedImage.naturalHeight
+
+  context.save()
+  context.translate(layer.x + layer.width / 2, layer.y + layer.height / 2)
+  context.rotate((layer.rotation * Math.PI) / 180)
+  context.filter = `brightness(${100 + layer.adjustments.brightness}%) contrast(${
+    100 + layer.adjustments.contrast
+  }%)`
+  context.drawImage(loadedImage, sx, sy, sw, sh, -layer.width / 2, -layer.height / 2, layer.width, layer.height)
+  context.filter = 'none'
+
+  if (selected) {
+    context.strokeStyle = '#1f7a76'
+    context.lineWidth = 0.9
+    context.setLineDash([2, 1.5])
+    context.strokeRect(-layer.width / 2, -layer.height / 2, layer.width, layer.height)
+    context.setLineDash([])
+    context.fillStyle = '#ffffff'
+    context.strokeStyle = '#1f7a76'
+    context.fillRect(layer.width / 2 - 4, layer.height / 2 - 4, 8, 8)
+    context.strokeRect(layer.width / 2 - 4, layer.height / 2 - 4, 8, 8)
+  }
+
+  context.restore()
+}
+
+function drawCertificateFrame(context: CanvasRenderingContext2D, page: PageSettings) {
+  const width = page.widthMm
+  const height = page.heightMm
   const shortSide = Math.min(width, height)
-  const outerMargin = Math.round(shortSide * 0.052)
-  const innerMargin = Math.round(shortSide * 0.077)
-  const titleSize = Math.round(shortSide * 0.074)
-  const bodySize = Math.round(shortSide * 0.027)
-  const smallSize = Math.round(shortSide * 0.021)
+  const outerMargin = shortSide * 0.052
+  const innerMargin = shortSide * 0.077
 
   context.clearRect(0, 0, width, height)
   context.fillStyle = '#fffdf7'
   context.fillRect(0, 0, width, height)
 
   const gradient = context.createLinearGradient(0, 0, width, height)
-  gradient.addColorStop(0, '#c79a32')
-  gradient.addColorStop(0.5, '#e9d88a')
-  gradient.addColorStop(1, '#9f7020')
+  gradient.addColorStop(0, '#b78624')
+  gradient.addColorStop(0.5, '#e6d184')
+  gradient.addColorStop(1, '#98651c')
 
   context.strokeStyle = gradient
-  context.lineWidth = Math.max(8, Math.round(shortSide * 0.004))
-  drawRoundedRect(
-    context,
-    outerMargin,
-    outerMargin,
-    width - outerMargin * 2,
-    height - outerMargin * 2,
-    Math.round(shortSide * 0.018),
-  )
+  context.lineWidth = 1.8
+  drawRoundedRect(context, outerMargin, outerMargin, width - outerMargin * 2, height - outerMargin * 2, 4)
   context.stroke()
 
   context.strokeStyle = '#d8c47a'
-  context.lineWidth = Math.max(3, Math.round(shortSide * 0.002))
-  drawRoundedRect(
-    context,
-    innerMargin,
-    innerMargin,
-    width - innerMargin * 2,
-    height - innerMargin * 2,
-    Math.round(shortSide * 0.012),
-  )
+  context.lineWidth = 0.8
+  drawRoundedRect(context, innerMargin, innerMargin, width - innerMargin * 2, height - innerMargin * 2, 3)
   context.stroke()
-
-  context.fillStyle = '#2b2620'
-  context.textAlign = 'center'
-  context.textBaseline = 'middle'
-  context.font = `700 ${titleSize}px "Yu Mincho", "Hiragino Mincho ProN", "Noto Serif JP", serif`
-  context.fillText('表彰状', width / 2, height * 0.2)
-
-  const nameBoxWidth = width * (page.orientation === 'landscape' ? 0.42 : 0.58)
-  const nameBoxHeight = height * 0.09
-  const nameX = width / 2 - nameBoxWidth / 2
-  const nameY = height * 0.34
-
-  context.setLineDash([18, 14])
-  context.strokeStyle = '#b8a062'
-  context.lineWidth = Math.max(2, Math.round(shortSide * 0.0014))
-  drawRoundedRect(context, nameX, nameY, nameBoxWidth, nameBoxHeight, 18)
-  context.stroke()
-  context.setLineDash([])
-
-  context.fillStyle = '#5f574b'
-  context.font = `500 ${Math.round(shortSide * 0.036)}px "Yu Gothic", "Noto Sans JP", sans-serif`
-  context.fillText('氏名欄', width / 2, nameY + nameBoxHeight / 2)
-
-  context.fillStyle = '#332f2a'
-  context.font = `400 ${bodySize}px "Yu Mincho", "Hiragino Mincho ProN", "Noto Serif JP", serif`
-  const bodyLines = ['あなたは日々の学習と生活に真摯に取り組み、', '友だちと協力しながら立派な成果をおさめました。', 'よってここにその努力をたたえ表彰します。']
-  const bodyStart = height * 0.52
-  const lineGap = bodySize * 1.8
-  bodyLines.forEach((line, index) => {
-    context.fillText(line, width / 2, bodyStart + lineGap * index)
-  })
-
-  context.textAlign = 'left'
-  context.font = `400 ${smallSize}px "Yu Mincho", "Hiragino Mincho ProN", "Noto Serif JP", serif`
-  const issuerX = width * (page.orientation === 'landscape' ? 0.64 : 0.52)
-  const issuerY = height * 0.78
-  context.fillText('令和〇年〇月〇日', issuerX, issuerY)
-  context.fillText('〇〇小学校', issuerX, issuerY + smallSize * 1.7)
-  context.fillText('担任　〇〇　〇〇', issuerX, issuerY + smallSize * 3.4)
-
-  context.fillStyle = '#f8f2d8'
-  context.beginPath()
-  context.arc(width * 0.18, height * 0.2, shortSide * 0.038, 0, Math.PI * 2)
-  context.fill()
-  context.strokeStyle = '#c39a35'
-  context.lineWidth = Math.max(3, Math.round(shortSide * 0.002))
-  context.stroke()
-  context.fillStyle = '#846018'
-  context.textAlign = 'center'
-  context.font = `600 ${Math.round(shortSide * 0.018)}px "Yu Gothic", "Noto Sans JP", sans-serif`
-  context.fillText('校章', width * 0.18, height * 0.2)
 }
 
-export function CertificateCanvas({ page, previewScale }: CertificateCanvasProps) {
+function transformPointIntoLayer(pointX: number, pointY: number, layer: CertificateLayer) {
+  const centerX = layer.x + layer.width / 2
+  const centerY = layer.y + layer.height / 2
+  const angle = (-layer.rotation * Math.PI) / 180
+  const dx = pointX - centerX
+  const dy = pointY - centerY
+
+  return {
+    x: dx * Math.cos(angle) - dy * Math.sin(angle) + layer.width / 2,
+    y: dx * Math.sin(angle) + dy * Math.cos(angle) + layer.height / 2,
+  }
+}
+
+function hitLayer(pointX: number, pointY: number, layer: CertificateLayer) {
+  const local = transformPointIntoLayer(pointX, pointY, layer)
+  return local.x >= 0 && local.x <= layer.width && local.y >= 0 && local.y <= layer.height
+}
+
+function isResizeHit(pointX: number, pointY: number, layer: CertificateLayer) {
+  const local = transformPointIntoLayer(pointX, pointY, layer)
+  return Math.abs(local.x - layer.width) <= 6 && Math.abs(local.y - layer.height) <= 6
+}
+
+export function CertificateCanvas({
+  layers,
+  page,
+  previewName,
+  previewScale,
+  selectedLayerId,
+  onChangeLayer,
+  onSelectLayer,
+}: CertificateCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const [loadedImages, setLoadedImages] = useState<LoadedImage[]>([])
+  const dragStateRef = useRef<DragState | null>(null)
+
+  const loadedImageMap = useMemo(() => {
+    return new Map(loadedImages.map((item) => [item.id, item.image]))
+  }, [loadedImages])
+
+  useEffect(() => {
+    const imageLayers = layers.filter((layer): layer is ImageLayer => layer.type === 'image')
+    let alive = true
+
+    Promise.all(
+      imageLayers.map(
+        (layer) =>
+          new Promise<LoadedImage>((resolve, reject) => {
+            const image = new Image()
+            image.onload = () => resolve({ id: layer.id, image })
+            image.onerror = reject
+            image.src = layer.src
+          }),
+      ),
+    )
+      .then((images) => {
+        if (alive) {
+          setLoadedImages(images)
+        }
+      })
+      .catch(() => {
+        if (alive) {
+          setLoadedImages([])
+        }
+      })
+
+    return () => {
+      alive = false
+    }
+  }, [layers])
 
   useEffect(() => {
     const canvas = canvasRef.current
+    const context = canvas?.getContext('2d')
 
-    if (!canvas) {
+    if (!canvas || !context) {
       return
     }
 
     canvas.width = page.pixelWidth
     canvas.height = page.pixelHeight
-    drawGuide(canvas, page)
-  }, [page])
+
+    const pxPerMm = page.pixelWidth / page.widthMm
+    context.setTransform(pxPerMm, 0, 0, pxPerMm, 0, 0)
+    drawCertificateFrame(context, page)
+
+    const orderedLayers = [...layers].sort((a, b) => a.zIndex - b.zIndex)
+    orderedLayers.forEach((layer) => {
+      if (layer.type === 'image') {
+        drawImageLayer(context, layer, loadedImageMap.get(layer.id), layer.id === selectedLayerId)
+      } else {
+        drawTextLayer(context, layer, previewName, layer.id === selectedLayerId)
+      }
+    })
+  }, [layers, loadedImageMap, page, previewName, selectedLayerId])
 
   const displayWidth = Math.round(page.pixelWidth * previewScale)
   const displayHeight = Math.round(page.pixelHeight * previewScale)
+
+  const getCanvasPoint = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current
+
+    if (!canvas) {
+      return { x: 0, y: 0 }
+    }
+
+    const rect = canvas.getBoundingClientRect()
+    return {
+      x: ((event.clientX - rect.left) / rect.width) * page.widthMm,
+      y: ((event.clientY - rect.top) / rect.height) * page.heightMm,
+    }
+  }
+
+  const handlePointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    const point = getCanvasPoint(event)
+    const orderedLayers = [...layers].sort((a, b) => b.zIndex - a.zIndex)
+    const hit = orderedLayers.find((layer) => hitLayer(point.x, point.y, layer))
+
+    if (!hit) {
+      onSelectLayer(null)
+      return
+    }
+
+    onSelectLayer(hit.id)
+    event.currentTarget.setPointerCapture(event.pointerId)
+    dragStateRef.current = {
+      id: hit.id,
+      mode: isResizeHit(point.x, point.y, hit) ? 'resize' : 'move',
+      startX: point.x,
+      startY: point.y,
+      layerX: hit.x,
+      layerY: hit.y,
+      layerWidth: hit.width,
+      layerHeight: hit.height,
+    }
+  }
+
+  const handlePointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    const dragState = dragStateRef.current
+
+    if (!dragState) {
+      return
+    }
+
+    const point = getCanvasPoint(event)
+    const dx = point.x - dragState.startX
+    const dy = point.y - dragState.startY
+
+    if (dragState.mode === 'move') {
+      onChangeLayer(dragState.id, {
+        x: Math.max(0, Math.min(page.widthMm - 4, dragState.layerX + dx)),
+        y: Math.max(0, Math.min(page.heightMm - 4, dragState.layerY + dy)),
+      })
+      return
+    }
+
+    onChangeLayer(dragState.id, {
+      width: Math.max(12, dragState.layerWidth + dx),
+      height: Math.max(8, dragState.layerHeight + dy),
+    })
+  }
+
+  const stopDragging = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    dragStateRef.current = null
+
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
+  }
 
   return (
     <section className="preview-panel" aria-label="賞状プレビュー">
@@ -160,7 +355,11 @@ export function CertificateCanvas({ page, previewScale }: CertificateCanvasProps
             ref={canvasRef}
             className="certificate-canvas"
             style={{ width: displayWidth, height: displayHeight }}
-            aria-label={`A4${page.orientation === 'landscape' ? '横' : '縦'}の賞状キャンバス`}
+            aria-label={`A4${page.orientation === 'landscape' ? '横' : '縦'}の賞状編集キャンバス`}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={stopDragging}
+            onPointerCancel={stopDragging}
           />
         </div>
       </div>

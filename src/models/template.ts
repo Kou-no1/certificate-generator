@@ -1,7 +1,13 @@
 export type PageOrientation = 'portrait' | 'landscape'
 export type PageSize = 'A4'
-export type LayerType = 'image' | 'text'
-export type LayerRole = 'background' | 'recipientName' | 'body' | 'issuer' | 'guide'
+export type LayerRole =
+  | 'background'
+  | 'recipientName'
+  | 'body'
+  | 'issuer'
+  | 'schoolName'
+  | 'teacherName'
+  | 'freeText'
 
 export interface PageSettings {
   size: PageSize
@@ -13,9 +19,8 @@ export interface PageSettings {
   pixelHeight: number
 }
 
-interface BaseLayer {
+export interface BaseLayer {
   id: string
-  type: LayerType
   role: LayerRole
   label: string
   x: number
@@ -29,6 +34,7 @@ interface BaseLayer {
 export interface ImageLayer extends BaseLayer {
   type: 'image'
   src: string
+  fileName: string
   crop: {
     x: number
     y: number
@@ -38,14 +44,13 @@ export interface ImageLayer extends BaseLayer {
   adjustments: {
     brightness: number
     contrast: number
-    saturation: number
   }
 }
 
 export interface TextLayer extends BaseLayer {
   type: 'text'
-  bind?: string
-  text?: string
+  bind?: 'name'
+  text: string
   template?: string
   font: string
   fontSize: number
@@ -54,9 +59,11 @@ export interface TextLayer extends BaseLayer {
 
 export type CertificateLayer = ImageLayer | TextLayer
 
-export interface CertificateTemplate {
-  page: PageSettings
-  layers: CertificateLayer[]
+export interface RosterData {
+  fileName: string
+  columns: string[]
+  rows: Record<string, string>[]
+  nameColumn: string
 }
 
 export const A4_DPI = 300
@@ -90,78 +97,92 @@ export function getPageSettings(orientation: PageOrientation): PageSettings {
   }
 }
 
-export function createDefaultTemplate(orientation: PageOrientation): CertificateTemplate {
-  const page = getPageSettings(orientation)
+export function createDefaultLayers(page: PageSettings): CertificateLayer[] {
   const pageWidth = page.widthMm
   const pageHeight = page.heightMm
 
-  return {
-    page,
-    layers: [
-      {
-        id: 'guide-background',
-        type: 'image',
-        role: 'guide',
-        label: '背景ガイド',
-        src: '',
-        x: 0,
-        y: 0,
-        width: pageWidth,
-        height: pageHeight,
-        rotation: 0,
-        zIndex: 0,
-        crop: { x: 0, y: 0, width: 100, height: 100 },
-        adjustments: { brightness: 0, contrast: 0, saturation: 0 },
-      },
-      {
-        id: 'text-title',
-        type: 'text',
-        role: 'body',
-        label: '表題',
-        x: pageWidth * 0.34,
-        y: pageHeight * 0.14,
-        width: pageWidth * 0.32,
-        height: pageHeight * 0.09,
-        rotation: 0,
-        zIndex: 1,
-        font: 'Noto Serif JP',
-        fontSize: 34,
-        align: 'center',
-        text: '表彰状',
-      },
-      {
-        id: 'text-name',
-        type: 'text',
-        role: 'recipientName',
-        label: '氏名欄',
-        x: pageWidth * 0.27,
-        y: pageHeight * 0.34,
-        width: pageWidth * 0.46,
-        height: pageHeight * 0.11,
-        rotation: 0,
-        zIndex: 2,
-        font: 'Noto Serif JP',
-        fontSize: 28,
-        align: 'center',
-        bind: 'name',
-        template: '{{name}}　様',
-      },
-      {
-        id: 'text-issuer',
-        type: 'text',
-        role: 'issuer',
-        label: '学校名・担任名',
-        x: pageWidth * 0.62,
-        y: pageHeight * 0.78,
-        width: pageWidth * 0.27,
-        height: pageHeight * 0.1,
-        rotation: 0,
-        zIndex: 3,
-        font: 'Noto Serif JP',
-        fontSize: 14,
-        align: 'left',
-        text: '〇〇小学校\n担任　〇〇　〇〇',
-      },
-    ],
-  }
+  return [
+    {
+      id: 'text-title',
+      type: 'text',
+      role: 'body',
+      label: '表題',
+      x: pageWidth * 0.35,
+      y: pageHeight * 0.13,
+      width: pageWidth * 0.3,
+      height: pageHeight * 0.1,
+      rotation: 0,
+      zIndex: 10,
+      font: 'Yu Mincho',
+      fontSize: 34,
+      align: 'center',
+      text: '表彰状',
+    },
+    {
+      id: 'text-name',
+      type: 'text',
+      role: 'recipientName',
+      label: '氏名欄',
+      x: pageWidth * 0.27,
+      y: pageHeight * 0.34,
+      width: pageWidth * 0.46,
+      height: pageHeight * 0.12,
+      rotation: 0,
+      zIndex: 20,
+      font: 'Yu Mincho',
+      fontSize: 28,
+      align: 'center',
+      bind: 'name',
+      template: '{{name}}　さん',
+      text: '{{name}}　さん',
+    },
+    {
+      id: 'text-body',
+      type: 'text',
+      role: 'body',
+      label: '本文',
+      x: pageWidth * 0.2,
+      y: pageHeight * 0.52,
+      width: pageWidth * 0.6,
+      height: pageHeight * 0.16,
+      rotation: 0,
+      zIndex: 30,
+      font: 'Yu Mincho',
+      fontSize: 13,
+      align: 'center',
+      text: 'あなたは日々の学習と生活に真剣に取り組み\n友だちと協力しながら立派な成果をおさめました\nよってここにその努力をたたえ表彰します',
+    },
+    {
+      id: 'text-school',
+      type: 'text',
+      role: 'schoolName',
+      label: '学校名',
+      x: pageWidth * 0.63,
+      y: pageHeight * 0.77,
+      width: pageWidth * 0.25,
+      height: pageHeight * 0.05,
+      rotation: 0,
+      zIndex: 40,
+      font: 'Yu Mincho',
+      fontSize: 14,
+      align: 'left',
+      text: '〇〇小学校',
+    },
+    {
+      id: 'text-teacher',
+      type: 'text',
+      role: 'teacherName',
+      label: '担任名',
+      x: pageWidth * 0.63,
+      y: pageHeight * 0.83,
+      width: pageWidth * 0.25,
+      height: pageHeight * 0.05,
+      rotation: 0,
+      zIndex: 50,
+      font: 'Yu Mincho',
+      fontSize: 14,
+      align: 'left',
+      text: '担任　〇〇　〇〇',
+    },
+  ]
 }
