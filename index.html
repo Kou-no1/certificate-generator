@@ -5,6 +5,14 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>賞状ジェネレーター</title>
+    <script>
+      if (
+        location.hostname === 'kou-no1.github.io' &&
+        location.pathname.replace(/\/+$/, '/') === '/certificate-generator/'
+      ) {
+        location.replace('/certificate-generator/site/')
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>
